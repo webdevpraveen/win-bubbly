@@ -293,8 +293,13 @@ namespace Bubbly.Tests
             Assert(state.GetInboxFor("A").BurstCount == 4, "BurstCount parsed as 4");
             Assert(state.GetInboxFor("A").DisplaySummary == "\u2764\uFE0F \u00D74", "DisplaySummary shows x4");
 
+            // Single & ping detection
+            state.ApplySseData("put", "{\"path\":\"/toA\",\"data\":{\"id\":\"ping-0123456789abcdef\",\"sender\":\"B\",\"kind\":\"reaction\",\"reaction\":\"\\uD83D\\uDD14\",\"ts\":" + serverNow + "}}");
+            Assert(state.GetInboxFor("A").IsPing, "Ping id detected via IsPing");
+
             // Reaction single & burst clamp
             state.ApplySseData("put", "{\"path\":\"/toA\",\"data\":{\"id\":\"m2\",\"sender\":\"B\",\"kind\":\"reaction\",\"reaction\":\"\\u2764\\uFE0F\",\"ts\":" + serverNow + "}}");
+            Assert(!state.GetInboxFor("A").IsPing, "Normal reaction is not Ping");
             Assert(state.GetInboxFor("A").BurstCount == 1, "Single reaction BurstCount=1");
             Assert(state.GetInboxFor("A").DisplaySummary == "\u2764\uFE0F", "Heart emoji parsed");
         }
@@ -471,6 +476,8 @@ namespace Bubbly.Tests
                         cEnc.Save(fs);
                     }
 
+                    // Test Ping bounce animation runs cleanly without throwing
+                    bubble.TriggerPingBounce();
                     // Verify banner flips below bubble when bubble is near top edge
                     bubble.Left = 240;
                     bubble.Top = 6;

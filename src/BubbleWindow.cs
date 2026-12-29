@@ -17,22 +17,30 @@ namespace Bubbly
     internal sealed class BubbleWindow : Window
     {
         public const double WindowExtent = 78.0;
+        public const double FullWindowHeight = 110.0;
         private const int HotkeyId = 0x4242;
 
         private readonly Border _hitSurface;
+        private readonly Border _hoverBridge;
+        private readonly Button _pingButton;
+        private readonly RotateTransform _bellRotate;
         private readonly ScaleTransform _bounceScale;
+        private readonly TranslateTransform _bounceTranslate;
         private readonly Ellipse _statusDot;
         private readonly DispatcherTimer _topmostTimer;
+        private readonly DispatcherTimer _hoverHideTimer;
         private readonly MenuItem _buddyMenuHeader;
         private readonly MenuItem _captureMenu;
 
         private bool _mouseDown;
         private bool _dragged;
+        private bool _pingVisible;
         private NativeMethods.POINT _downScreenPx;
         private double _downWinLeft;
         private double _downWinTop;
 
         public event Action BubbleClicked;
+        public event Action PingClicked;
         public event Action<Rect> BubbleMoved;
         public event Action<double, double> BubbleDragFinished;
         public event Action HotkeyTogglePressed;
@@ -47,7 +55,7 @@ namespace Bubbly
         public BubbleWindow()
         {
             Width = WindowExtent;
-            Height = WindowExtent;
+            Height = FullWindowHeight;
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;
@@ -59,23 +67,36 @@ namespace Bubbly
             var root = new Grid
             {
                 Width = WindowExtent,
+                Height = FullWindowHeight,
+                Background = Brushes.Transparent
+            };
+
+            // Top 78x78 slot holds the monkey bubble + status dot
+            var monkeySlot = new Grid
+            {
+                Width = WindowExtent,
                 Height = WindowExtent,
-                Background = Brushes.Transparent,
+                VerticalAlignment = VerticalAlignment.Top,
+                HorizontalAlignment = HorizontalAlignment.Center,
                 Cursor = Cursors.Hand
             };
 
             _bounceScale = new ScaleTransform(1.0, 1.0);
+            _bounceTranslate = new TranslateTransform(0, 0);
+            var monkeyTransforms = new TransformGroup();
+            monkeyTransforms.Children.Add(_bounceScale);
+            monkeyTransforms.Children.Add(_bounceTranslate);
+
             _hitSurface = new Border
             {
                 Width = 68,
                 Height = 68,
                 CornerRadius = new CornerRadius(34),
-                // Nearly-invisible hit surface so clicking/dragging anywhere around the character is reliable.
                 Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,
                 RenderTransformOrigin = new Point(0.5, 0.5),
-                RenderTransform = _bounceScale
+                RenderTransform = monkeyTransforms
             };
 
             ImageSource bubbleBmp = LoadEmbeddedBubbleImage();
@@ -103,7 +124,6 @@ namespace Bubbly
             }
             else
             {
-                // Fallback vector bubble if built in isolation without embedded PNG.
                 var fallback = new Border
                 {
                     Width = 52,
@@ -129,8 +149,77 @@ namespace Bubbly
                 IsHitTestVisible = false
             };
 
-            root.Children.Add(_hitSurface);
-            root.Children.Add(_statusDot);
+            monkeySlot.Children.Add(_hitSurface);
+            monkeySlot.Children.Add(_statusDot);
+            root.Children.Add(monkeySlot);
+
+            // Invisible hover bridge between monkey bottom and pink bell button so hover doesn't drop across the gap
+            _hoverBridge = new Border
+            {
+                Width = 42,
+                Height = 18,
+                Background = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 66, 0, 0),
+                Visibility = Visibility.Collapsed,
+                IsHitTestVisible = false
+            };
+            root.Children.Add(_hoverBridge);
+
+            // Pink circular ringing-bell ping button shown below logo on hover
+            _bellRotate = new RotateTransform(0);
+            var bellIcon = new System.Windows.Shapes.Path
+            {
+                Width = 16,
+                Height = 16,
+                Stretch = Stretch.Uniform,
+                Fill = Brushes.White,
+                RenderTransformOrigin = new Point(0.5, 0.2),
+                RenderTransform = _bellRotate,
+                // Ringing bell silhouette with sound waves
+                Data = Geometry.Parse(
+                    "M12,22C13.1,22 14,21.1 14,20H10C10,21.1 10.9,22 12,22Z " +
+                    "M18,16V11C18,7.93 16.36,5.36 13.5,4.68V4C13.5,3.17 12.83,2.5 12,2.5C11.17,2.5 10.5,3.17 10.5,4V4.68C7.63,5.36 6,7.92 6,11V16L4,18V19H20V18L18,16Z " +
+                    "M4.6,9.2L3.1,8.3C3.9,6.6 5.1,5.2 6.6,4.2L7.5,5.6C6.3,6.4 5.3,7.7 4.6,9.2Z " +
+                    "M19.4,9.2C18.7,7.7 17.7,6.4 16.5,5.6L17.4,4.2C18.9,5.2 20.1,6.6 20.9,8.3L19.4,9.2Z")
+            };
+
+            _pingButton = new Button
+            {
+                Width = 30,
+                Height = 30,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 4),
+                ToolTip = "Ring Buddy's bubble",
+                Cursor = Cursors.Hand,
+                Opacity = 0,
+                Visibility = Visibility.Collapsed,
+                IsHitTestVisible = false,
+                Content = bellIcon,
+                Style = ComposeWindow.CreateFlatRoundedButtonStyle(
+                    Color.FromRgb(236, 72, 153),   // vibrant pink #EC4899
+                    Color.FromRgb(244, 114, 182),  // lighter pink hover #F472B6
+                    15,
+                    Color.FromRgb(252, 231, 243)), // soft pink-white rim #FCE7F3
+                Effect = new DropShadowEffect
+                {
+                    Color = Color.FromRgb(157, 23, 77),
+                    BlurRadius = 8,
+                    ShadowDepth = 1.5,
+                    Opacity = 0.45
+                }
+            };
+            _pingButton.Click += (s, e) =>
+            {
+                e.Handled = true;
+                WiggleBellIcon();
+                var h = PingClicked;
+                if (h != null) h();
+            };
+            root.Children.Add(_pingButton);
+
             Content = root;
 
             _buddyMenuHeader = new MenuItem { Header = "Buddy: Connecting...", IsEnabled = false };
@@ -165,12 +254,35 @@ namespace Bubbly
             ctxMenu.Items.Add(exitMenu);
             ContextMenu = ctxMenu;
 
-            MouseEnter += (s, e) => AnimateScale(1.07, 120);
-            MouseLeave += (s, e) => AnimateScale(1.0, 140);
-            MouseLeftButtonDown += OnBubbleMouseDown;
-            MouseMove += OnBubbleMouseMove;
-            MouseLeftButtonUp += OnBubbleMouseUp;
-            LostMouseCapture += (s, e) =>
+            _hoverHideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+            _hoverHideTimer.Tick += (s, e) =>
+            {
+                _hoverHideTimer.Stop();
+                if (!monkeySlot.IsMouseOver && !_pingButton.IsMouseOver && !_hoverBridge.IsMouseOver)
+                {
+                    AnimateScale(1.0, 140);
+                    SetPingButtonVisible(false);
+                }
+            };
+
+            monkeySlot.MouseEnter += (s, e) =>
+            {
+                _hoverHideTimer.Stop();
+                AnimateScale(1.07, 120);
+                if (!_mouseDown) SetPingButtonVisible(true);
+            };
+            monkeySlot.MouseLeave += (s, e) => _hoverHideTimer.Start();
+
+            _hoverBridge.MouseEnter += (s, e) => _hoverHideTimer.Stop();
+            _hoverBridge.MouseLeave += (s, e) => _hoverHideTimer.Start();
+
+            _pingButton.MouseEnter += (s, e) => _hoverHideTimer.Stop();
+            _pingButton.MouseLeave += (s, e) => _hoverHideTimer.Start();
+
+            monkeySlot.MouseLeftButtonDown += OnBubbleMouseDown;
+            monkeySlot.MouseMove += OnBubbleMouseMove;
+            monkeySlot.MouseLeftButtonUp += OnBubbleMouseUp;
+            monkeySlot.LostMouseCapture += (s, e) =>
             {
                 _mouseDown = false;
                 _dragged = false;
@@ -192,14 +304,64 @@ namespace Bubbly
                     NativeMethods.ApplyCaptureExclusion(this);
                     NativeMethods.AssertTopMostNoActivate(this);
                 }
+                else
+                {
+                    _hoverHideTimer.Stop();
+                    SetPingButtonVisible(false);
+                }
             };
             Closed += (s, e) =>
             {
                 _topmostTimer.Stop();
+                _hoverHideTimer.Stop();
                 IntPtr hwnd = new WindowInteropHelper(this).Handle;
                 if (hwnd != IntPtr.Zero)
                     NativeMethods.UnregisterHotKey(hwnd, HotkeyId);
             };
+        }
+
+        private void SetPingButtonVisible(bool visible)
+        {
+            if (_pingVisible == visible) return;
+            _pingVisible = visible;
+
+            if (visible)
+            {
+                _hoverBridge.Visibility = Visibility.Visible;
+                _hoverBridge.IsHitTestVisible = true;
+                _pingButton.Visibility = Visibility.Visible;
+                _pingButton.IsHitTestVisible = true;
+                var fade = new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(130))
+                {
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+                _pingButton.BeginAnimation(OpacityProperty, fade);
+            }
+            else
+            {
+                _hoverBridge.IsHitTestVisible = false;
+                _hoverBridge.Visibility = Visibility.Collapsed;
+                _pingButton.IsHitTestVisible = false;
+                var fade = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(140));
+                fade.Completed += (s, e) =>
+                {
+                    if (!_pingVisible)
+                        _pingButton.Visibility = Visibility.Collapsed;
+                };
+                _pingButton.BeginAnimation(OpacityProperty, fade);
+            }
+        }
+
+        private void WiggleBellIcon()
+        {
+            var anim = new DoubleAnimationUsingKeyFrames();
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(-20, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(60))));
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(20, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(140))));
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(-14, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(220))));
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(10, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(300))));
+            anim.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(380))));
+            _bellRotate.BeginAnimation(RotateTransform.AngleProperty, anim);
         }
 
         public static ImageSource LoadEmbeddedBubbleImage()
@@ -297,7 +459,7 @@ namespace Bubbly
                         pt.Y / dpi.DpiScaleY);
                 }
                 Left = work.Right - WindowExtent - 18;
-                Top = work.Bottom - WindowExtent - 24;
+                Top = work.Bottom - FullWindowHeight - 6;
             }
             else
             {
@@ -311,7 +473,7 @@ namespace Bubbly
         {
             Rect work = SystemParameters.WorkArea;
             Left = work.Right - WindowExtent - 18;
-            Top = work.Bottom - WindowExtent - 24;
+            Top = work.Bottom - FullWindowHeight - 6;
             var moved = BubbleMoved;
             if (moved != null) moved(GetBubbleBoundsDip());
             var done = BubbleDragFinished;
@@ -322,7 +484,7 @@ namespace Bubbly
         {
             Rect work = NativeMethods.GetWorkAreaDipForWindow(this, Left + WindowExtent / 2, Top + WindowExtent / 2);
             Left = Math.Max(work.Left - 8, Math.Min(Left, work.Right - WindowExtent + 8));
-            Top = Math.Max(work.Top - 8, Math.Min(Top, work.Bottom - WindowExtent + 8));
+            Top = Math.Max(work.Top - 8, Math.Min(Top, work.Bottom - FullWindowHeight + 4));
         }
 
         public void SetCapturePrivacyChecked(bool hidden)
@@ -358,9 +520,32 @@ namespace Bubbly
             var bounce = new DoubleAnimationUsingKeyFrames();
             bounce.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
             bounce.KeyFrames.Add(new EasingDoubleKeyFrame(1.14, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(130))));
-            bounce.KeyFrames.Add(new EasingDoubleKeyFrame(IsMouseOver ? 1.07 : 1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(300))));
+            bounce.KeyFrames.Add(new EasingDoubleKeyFrame(_hitSurface.IsMouseOver ? 1.07 : 1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(300))));
             _bounceScale.BeginAnimation(ScaleTransform.ScaleXProperty, bounce);
             _bounceScale.BeginAnimation(ScaleTransform.ScaleYProperty, bounce);
+        }
+
+        public void TriggerPingBounce()
+        {
+            // Distinct cute jump-and-squash bounce when Buddy rings the bell
+            var jump = new DoubleAnimationUsingKeyFrames();
+            jump.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            jump.KeyFrames.Add(new EasingDoubleKeyFrame(-16, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(130))));
+            jump.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(270))));
+            jump.KeyFrames.Add(new EasingDoubleKeyFrame(-9, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(390))));
+            jump.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(510))));
+            jump.KeyFrames.Add(new EasingDoubleKeyFrame(-3, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(580))));
+            jump.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(650))));
+            _bounceTranslate.BeginAnimation(TranslateTransform.YProperty, jump);
+
+            var scale = new DoubleAnimationUsingKeyFrames();
+            scale.KeyFrames.Add(new EasingDoubleKeyFrame(1.0, KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            scale.KeyFrames.Add(new EasingDoubleKeyFrame(1.18, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(130))));
+            scale.KeyFrames.Add(new EasingDoubleKeyFrame(0.92, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(270))));
+            scale.KeyFrames.Add(new EasingDoubleKeyFrame(1.10, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(390))));
+            scale.KeyFrames.Add(new EasingDoubleKeyFrame(_hitSurface.IsMouseOver ? 1.07 : 1.0, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(650))));
+            _bounceScale.BeginAnimation(ScaleTransform.ScaleXProperty, scale);
+            _bounceScale.BeginAnimation(ScaleTransform.ScaleYProperty, scale);
         }
 
         private void AnimateScale(double target, int durationMs)
@@ -381,7 +566,7 @@ namespace Bubbly
             NativeMethods.GetCursorPos(out _downScreenPx);
             _downWinLeft = Left;
             _downWinTop = Top;
-            CaptureMouse();
+            ((UIElement)sender).CaptureMouse();
             e.Handled = true;
         }
 
@@ -397,7 +582,10 @@ namespace Bubbly
             double dy = (curPx.Y - _downScreenPx.Y) / dpi.DpiScaleY;
 
             if (!_dragged && Math.Sqrt(dx * dx + dy * dy) > 5.0)
+            {
                 _dragged = true;
+                SetPingButtonVisible(false);
+            }
 
             if (_dragged)
             {
@@ -407,7 +595,7 @@ namespace Bubbly
                 double vBottom = vTop + SystemParameters.VirtualScreenHeight;
 
                 Left = Math.Max(vLeft, Math.Min(_downWinLeft + dx, vRight - WindowExtent));
-                Top = Math.Max(vTop, Math.Min(_downWinTop + dy, vBottom - WindowExtent));
+                Top = Math.Max(vTop, Math.Min(_downWinTop + dy, vBottom - FullWindowHeight));
 
                 var moved = BubbleMoved;
                 if (moved != null) moved(GetBubbleBoundsDip());
@@ -418,7 +606,7 @@ namespace Bubbly
         {
             if (!_mouseDown) return;
             _mouseDown = false;
-            ReleaseMouseCapture();
+            ((UIElement)sender).ReleaseMouseCapture();
 
             if (_dragged)
             {

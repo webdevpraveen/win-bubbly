@@ -485,6 +485,23 @@ namespace Bubbly
             return await PutInboxAsync(cfg, payload).ConfigureAwait(false);
         }
 
+        public async Task<bool> SendPingAsync()
+        {
+            AppConfig cfg = _config;
+            if (cfg == null || !cfg.IsConfigured) return false;
+
+            string msgId = "ping-" + Guid.NewGuid().ToString("N").Substring(0, 16);
+            var payload = new Dictionary<string, object>
+            {
+                { "id", msgId },
+                { "sender", cfg.Role },
+                { "kind", "reaction" },
+                { "reaction", "\uD83D\uDD14" },
+                { "ts", new Dictionary<string, object> { { ".sv", "timestamp" } } }
+            };
+            return await PutInboxAsync(cfg, payload).ConfigureAwait(false);
+        }
+
         public async Task<bool> SendReactionAsync(string emoji)
         {
             AppConfig cfg = _config;

@@ -36,6 +36,15 @@ namespace Bubbly
             Reaction = "";
         }
 
+        public bool IsPing
+        {
+            get
+            {
+                return !string.IsNullOrEmpty(Id) &&
+                    Id.StartsWith("ping-", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
         public string DisplaySummary
         {
             get

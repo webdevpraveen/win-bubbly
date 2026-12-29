@@ -172,6 +172,15 @@ namespace Bubbly
             _compose.SettingsRequested += OpenSettings;
 
             _bubble.BubbleClicked += OnBubbleClicked;
+            _bubble.PingClicked += () =>
+            {
+                if (!_config.SetupCompleted || !_config.IsConfigured)
+                {
+                    OpenSettings();
+                    return;
+                }
+                var unused = _sync.SendPingAsync();
+            };
             _bubble.BubbleMoved += bounds =>
             {
                 _banner.RepositionToAnchor(bounds);
@@ -351,17 +360,24 @@ namespace Bubbly
 
             if (_bubble.IsVisible)
             {
-                _bubble.TriggerIncomingPulse();
-                if (string.Equals(msg.Kind, "reaction", StringComparison.OrdinalIgnoreCase))
+                if (msg.IsPing)
                 {
-                    _reactions.SpawnBurst(
-                        string.IsNullOrEmpty(msg.Reaction) ? "\u2764\uFE0F" : msg.Reaction,
-                        msg.BurstCount,
-                        _bubble.GetBubbleBoundsDip());
+                    _bubble.TriggerPingBounce();
                 }
                 else
                 {
-                    _banner.ShowIncoming(msg, _bubble.GetBubbleBoundsDip(), _config.AutoFadeSeconds, _config.IncomingFontSize);
+                    _bubble.TriggerIncomingPulse();
+                    if (string.Equals(msg.Kind, "reaction", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _reactions.SpawnBurst(
+                            string.IsNullOrEmpty(msg.Reaction) ? "\u2764\uFE0F" : msg.Reaction,
+                            msg.BurstCount,
+                            _bubble.GetBubbleBoundsDip());
+                    }
+                    else
+                    {
+                        _banner.ShowIncoming(msg, _bubble.GetBubbleBoundsDip(), _config.AutoFadeSeconds, _config.IncomingFontSize);
+                    }
                 }
             }
 
