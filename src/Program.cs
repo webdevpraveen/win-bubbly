@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -54,7 +55,26 @@ namespace Bubbly
 
                 using (var wakeEvent = new EventWaitHandle(false, EventResetMode.AutoReset, wakeEventName))
                 {
-                    return RunApplication(wakeEvent);
+                    try
+                    {
+                        return RunApplication(wakeEvent);
+                    }
+                    catch (Exception ex)
+                    {
+                        LogError("StartupFatal", ex);
+                        try
+                        {
+                            MessageBox.Show(
+                                "Bubbly failed to start:\n\n" + ex.Message + "\n\nLog saved to %APPDATA%\\Bubbly\\bubbly.log",
+                                "Bubbly Error",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Error);
+                        }
+                        catch
+                        {
+                        }
+                        return 1;
+                    }
                 }
             }
         }
@@ -183,6 +203,10 @@ namespace Bubbly
                 {
                     EnsureBubbleVisible();
                     _bubble.TriggerIncomingPulse();
+                    if (!_config.SetupCompleted || !_config.IsConfigured)
+                        OpenSettings();
+                    else
+                        _compose.ShowNearBubble(_bubble.GetBubbleBoundsDip());
                 })),
                 null,
                 -1,
@@ -384,7 +408,7 @@ namespace Bubbly
         {
             try
             {
-                return Process.GetCurrentProcess().MainModule.FileName;
+                return Assembly.GetExecutingAssembly().Location;
             }
             catch
             {

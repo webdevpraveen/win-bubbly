@@ -10,22 +10,44 @@ namespace Bubbly
 {
     public sealed class AppConfig
     {
-        public string FirebaseUrl { get; set; } = "";
-        public string RoomCode { get; set; } = "";
-        public string Role { get; set; } = "A"; // "A" or "B"
-        public bool SetupCompleted { get; set; } = false;
-        public bool AutoStart { get; set; } = true;
-        public int AutoFadeSeconds { get; set; } = 9;
-        public int IncomingFontSize { get; set; } = 18;
-        public double BubbleLeft { get; set; } = double.NaN;
-        public double BubbleTop { get; set; } = double.NaN;
-        public string LastDeliveredMsgId { get; set; } = "";
+        public string FirebaseUrl { get; set; }
+        public string RoomCode { get; set; }
+        public string Role { get; set; } // "A" or "B"
+        public bool SetupCompleted { get; set; }
+        public bool AutoStart { get; set; }
+        public int AutoFadeSeconds { get; set; }
+        public int IncomingFontSize { get; set; }
+        public double BubbleLeft { get; set; }
+        public double BubbleTop { get; set; }
+        public string LastDeliveredMsgId { get; set; }
 
-        public string BuddyRole => string.Equals(Role, "A", StringComparison.OrdinalIgnoreCase) ? "B" : "A";
+        public AppConfig()
+        {
+            FirebaseUrl = "";
+            RoomCode = "";
+            Role = "A";
+            SetupCompleted = false;
+            AutoStart = true;
+            AutoFadeSeconds = 9;
+            IncomingFontSize = 18;
+            BubbleLeft = double.NaN;
+            BubbleTop = double.NaN;
+            LastDeliveredMsgId = "";
+        }
 
-        public bool IsConfigured =>
-            !string.IsNullOrWhiteSpace(NormalizeFirebaseUrl(FirebaseUrl)) &&
-            IsValidRoomCode(RoomCode);
+        public string BuddyRole
+        {
+            get { return string.Equals(Role, "A", StringComparison.OrdinalIgnoreCase) ? "B" : "A"; }
+        }
+
+        public bool IsConfigured
+        {
+            get
+            {
+                return !string.IsNullOrWhiteSpace(NormalizeFirebaseUrl(FirebaseUrl)) &&
+                    IsValidRoomCode(RoomCode);
+            }
+        }
 
         public static string DefaultConfigPath
         {

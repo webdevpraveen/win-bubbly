@@ -29,7 +29,7 @@ namespace Bubbly
         private ConnectionPhase _phase = ConnectionPhase.Unconfigured;
         private string _lastError = "";
 
-        public RoomState State { get; private set; } = new RoomState();
+        public RoomState State { get; private set; }
 
         public ConnectionPhase Phase
         {
@@ -60,6 +60,7 @@ namespace Bubbly
 
         public FirebaseSyncService()
         {
+            State = new RoomState();
             var handler = new HttpClientHandler
             {
                 AllowAutoRedirect = true,

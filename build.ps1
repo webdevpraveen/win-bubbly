@@ -4,21 +4,23 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $distDir = Join-Path $root "dist"
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
-$roslyn = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\Roslyn\csc.exe"
-if (-not (Test-Path $roslyn)) {
-    throw "Roslyn csc.exe not found at $roslyn"
+$fw = Join-Path $env:SystemRoot "Microsoft.NET\Framework64\v4.0.30319"
+$csc = Join-Path $fw "csc.exe"
+if (-not (Test-Path $csc)) {
+    throw "Built-in .NET Framework csc.exe not found at $csc"
 }
 
-$fw = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319"
 $wpf = Join-Path $fw "WPF"
 $outExe = Join-Path $distDir "Bubbly.exe"
 $manifest = Join-Path $root "app.manifest"
+$icon = Join-Path $root "Bubbly.ico"
 $bubbleImg = Join-Path $root "image.png"
 if (-not (Test-Path $bubbleImg)) {
     throw "Bubble image not found at $bubbleImg"
 }
 
 $sources = @(
+    (Join-Path $root "src\AssemblyInfo.cs"),
     (Join-Path $root "src\NativeMethods.cs"),
     (Join-Path $root "src\AppConfig.cs"),
     (Join-Path $root "src\FirebaseModels.cs"),
@@ -33,14 +35,14 @@ $sources = @(
     (Join-Path $root "src\Program.cs")
 )
 
-Write-Host "Building $outExe..."
-& $roslyn `
+Write-Host "Building $outExe using $csc..."
+& $csc `
     /nologo `
     /optimize+ `
-    /langversion:7.3 `
     /target:winexe `
     /platform:anycpu `
     /win32manifest:"$manifest" `
+    /win32icon:"$icon" `
     /resource:"$bubbleImg,Bubbly.bubble.png" `
     /out:"$outExe" `
     /r:"$wpf\PresentationCore.dll" `

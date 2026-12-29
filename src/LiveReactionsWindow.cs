@@ -90,7 +90,10 @@ namespace Bubbly
             };
         }
 
-        public int ActiveParticleCount => _particles.Count;
+        public int ActiveParticleCount
+        {
+            get { return _particles.Count; }
+        }
 
         public void SpawnBurst(string emoji, int count, Rect bubbleBoundsDip)
         {

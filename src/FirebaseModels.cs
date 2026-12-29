@@ -14,12 +14,21 @@ namespace Bubbly
 
     public sealed class OverlayMessage
     {
-        public string Id { get; set; } = "";
-        public string Sender { get; set; } = "";
-        public string Kind { get; set; } = "text"; // "text" | "reaction"
-        public string Text { get; set; } = "";
-        public string Reaction { get; set; } = "";
+        public string Id { get; set; }
+        public string Sender { get; set; }
+        public string Kind { get; set; } // "text" | "reaction"
+        public string Text { get; set; }
+        public string Reaction { get; set; }
         public long TimestampMs { get; set; }
+
+        public OverlayMessage()
+        {
+            Id = "";
+            Sender = "";
+            Kind = "text";
+            Text = "";
+            Reaction = "";
+        }
 
         public string DisplaySummary
         {
@@ -63,11 +72,17 @@ namespace Bubbly
     {
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
 
-        public PresenceInfo PresenceA { get; private set; } = new PresenceInfo();
-        public PresenceInfo PresenceB { get; private set; } = new PresenceInfo();
+        public PresenceInfo PresenceA { get; private set; }
+        public PresenceInfo PresenceB { get; private set; }
         public OverlayMessage MessageToA { get; private set; }
         public OverlayMessage MessageToB { get; private set; }
         public long ServerClockOffsetMs { get; private set; }
+
+        public RoomState()
+        {
+            PresenceA = new PresenceInfo();
+            PresenceB = new PresenceInfo();
+        }
 
         public void UpdateServerClockOffset(long serverTimestampMs, long localUtcNowMs)
         {

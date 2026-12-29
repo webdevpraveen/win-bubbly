@@ -54,8 +54,10 @@ namespace Bubbly
         public Action<bool> TypingStateChanged { get; set; }
         public event Action SettingsRequested;
 
-        public bool WasJustDeactivated =>
-            (DateTime.UtcNow - _lastDeactivatedUtc).TotalMilliseconds < 350;
+        public bool WasJustDeactivated
+        {
+            get { return (DateTime.UtcNow - _lastDeactivatedUtc).TotalMilliseconds < 350; }
+        }
 
         public ComposeWindow()
         {
