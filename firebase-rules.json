@@ -1,0 +1,26 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$roomCode": {
+        ".read": "$roomCode.length >= 6",
+        ".write": "$roomCode.length >= 6",
+        "presence": {
+          "$userId": {
+            ".validate": "($userId === 'A' || $userId === 'B') && newData.hasChildren(['online', 'ts']) && newData.child('online').isBoolean() && newData.child('ts').isNumber()"
+          }
+        },
+        "toA": {
+          ".validate": "newData.hasChildren(['id', 'sender', 'kind', 'ts']) && newData.child('id').isString() && newData.child('id').val().length <= 64 && (newData.child('sender').val() === 'A' || newData.child('sender').val() === 'B') && (newData.child('kind').val() === 'text' || newData.child('kind').val() === 'reaction') && (!newData.child('text').exists() || (newData.child('text').isString() && newData.child('text').val().length <= 500)) && (!newData.child('reaction').exists() || (newData.child('reaction').isString() && newData.child('reaction').val().length <= 16))"
+        },
+        "toB": {
+          ".validate": "newData.hasChildren(['id', 'sender', 'kind', 'ts']) && newData.child('id').isString() && newData.child('id').val().length <= 64 && (newData.child('sender').val() === 'A' || newData.child('sender').val() === 'B') && (newData.child('kind').val() === 'text' || newData.child('kind').val() === 'reaction') && (!newData.child('text').exists() || (newData.child('text').isString() && newData.child('text').val().length <= 500)) && (!newData.child('reaction').exists() || (newData.child('reaction').isString() && newData.child('reaction').val().length <= 16))"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}
