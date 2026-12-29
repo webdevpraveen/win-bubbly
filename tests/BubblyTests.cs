@@ -277,8 +277,8 @@ namespace Bubbly.Tests
                 {
                     timer.Stop();
 
-                    // Verify WDA_EXCLUDEFROMCAPTURE (0x11) on every single window including LiveReactionsWindow
-                    Window[] wins = { bubble, banner, reactions, compose, settings };
+                    // Verify WDA_EXCLUDEFROMCAPTURE (0x11) on every overlay window (bubble, banner, reactions, compose)
+                    Window[] wins = { bubble, banner, reactions, compose };
                     foreach (Window w in wins)
                     {
                         IntPtr hwnd = new WindowInteropHelper(w).Handle;
@@ -287,6 +287,10 @@ namespace Bubbly.Tests
                         Assert(got && aff == NativeMethods.WDA_EXCLUDEFROMCAPTURE,
                             "WDA_EXCLUDEFROMCAPTURE active on " + w.GetType().Name + " (got=" + got + ", aff=0x" + aff.ToString("X") + ")");
                     }
+                    // SettingsWindow remains normal (not black in taskbar thumbnails / setup help)
+                    uint settingsAff = 0;
+                    NativeMethods.GetWindowDisplayAffinity(new WindowInteropHelper(settings).Handle, out settingsAff);
+                    Assert(settingsAff == NativeMethods.WDA_NONE, "SettingsWindow stays visible in taskbar thumbnails");
 
                     Assert(reactions.ActiveParticleCount >= 2, "LiveReactionsWindow spawned multiple floating reaction particles (" + reactions.ActiveParticleCount + ")");
 

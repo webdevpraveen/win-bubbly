@@ -84,6 +84,7 @@ namespace Bubbly
             SizeToContent = SizeToContent.Height;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ResizeMode = ResizeMode.NoResize;
+            Topmost = true;
             Background = new SolidColorBrush(BeigeBg);
             Foreground = new SolidColorBrush(DarkEspresso);
             FontFamily = new FontFamily("Segoe UI");
@@ -368,7 +369,11 @@ namespace Bubbly
 
             Content = root;
 
-            SourceInitialized += (s, e) => NativeMethods.ApplyCaptureExclusion(this);
+            ContentRendered += (s, e) =>
+            {
+                Topmost = false;
+                Activate();
+            };
         }
 
         private void OnSaveClicked(object sender, RoutedEventArgs e)

@@ -270,9 +270,18 @@ namespace Bubbly
 
         public void PlaceDefaultOrSaved(double savedLeft, double savedTop)
         {
-            Rect work = SystemParameters.WorkArea;
             if (double.IsNaN(savedLeft) || double.IsNaN(savedTop))
             {
+                NativeMethods.POINT pt;
+                Rect work = SystemParameters.WorkArea;
+                if (NativeMethods.GetCursorPos(out pt))
+                {
+                    DpiScale dpi = VisualTreeHelper.GetDpi(this);
+                    work = NativeMethods.GetWorkAreaDipForWindow(
+                        this,
+                        pt.X / dpi.DpiScaleX,
+                        pt.Y / dpi.DpiScaleY);
+                }
                 Left = work.Right - WindowExtent - 18;
                 Top = work.Bottom - WindowExtent - 24;
             }
