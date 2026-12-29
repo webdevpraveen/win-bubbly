@@ -102,12 +102,19 @@ namespace Bubbly
             }
         }
 
+        public static bool GlobalHideFromCapture = true;
+
         public static bool ApplyCaptureExclusion(Window window)
+        {
+            return ApplyCaptureExclusion(window, GlobalHideFromCapture);
+        }
+
+        public static bool ApplyCaptureExclusion(Window window, bool hideFromCapture)
         {
             if (window == null) return false;
             IntPtr hwnd = new WindowInteropHelper(window).Handle;
             if (hwnd == IntPtr.Zero) return false;
-            return SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            return SetWindowDisplayAffinity(hwnd, hideFromCapture ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
         }
 
         public static void ApplyOverlayStyles(Window window, bool noActivate, bool clickThrough)

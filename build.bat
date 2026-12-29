@@ -30,6 +30,8 @@ echo Building Bubbly.exe locally on this PC...
   src\AssemblyInfo.cs ^
   src\NativeMethods.cs ^
   src\AppConfig.cs ^
+  src\MessageHistory.cs ^
+  src\SoundEffects.cs ^
   src\FirebaseModels.cs ^
   src\FirebaseClient.cs ^
   src\TrayService.cs ^

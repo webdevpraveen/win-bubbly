@@ -39,6 +39,7 @@ namespace Bubbly.Tests
             try
             {
                 TestConfigNormalizationAndRoundTrip();
+                TestMessageHistoryOneHourRetention();
                 TestRoomStateSseParsingAndPresence();
                 TestEmojiJsonAndBuildUrls();
                 TestLiveWindowsCaptureExclusionAndLayout();
@@ -76,8 +77,12 @@ namespace Bubbly.Tests
                     FirebaseUrl = "https://example-default-rtdb.firebaseio.com/",
                     RoomCode = "secret-room-99",
                     Role = "B",
+                    MyName = "Ankit",
+                    BuddyName = "Praveen",
                     SetupCompleted = true,
                     AutoStart = false,
+                    SoundEnabled = false,
+                    HideFromCapture = false,
                     AutoFadeSeconds = 12,
                     IncomingFontSize = 26,
                     BubbleLeft = 420.5,
@@ -90,9 +95,13 @@ namespace Bubbly.Tests
                 Assert(loaded.FirebaseUrl == "https://example-default-rtdb.firebaseio.com", "Loaded URL normalized");
                 Assert(loaded.RoomCode == "secret-room-99", "Loaded RoomCode");
                 Assert(loaded.Role == "B", "Loaded Role");
+                Assert(loaded.MyName == "Ankit", "Loaded MyName");
+                Assert(loaded.BuddyName == "Praveen", "Loaded BuddyName");
                 Assert(loaded.SetupCompleted, "Loaded SetupCompleted");
                 Assert(loaded.BuddyRole == "A", "BuddyRole A");
                 Assert(loaded.AutoStart == false, "Loaded AutoStart");
+                Assert(loaded.SoundEnabled == false, "Loaded SoundEnabled");
+                Assert(loaded.HideFromCapture == false, "Loaded HideFromCapture");
                 Assert(loaded.AutoFadeSeconds == 12, "Loaded AutoFadeSeconds");
                 Assert(loaded.IncomingFontSize == 26, "Loaded IncomingFontSize");
                 Assert(Math.Abs(loaded.BubbleLeft - 420.5) < 0.01, "Loaded BubbleLeft");
@@ -101,6 +110,8 @@ namespace Bubbly.Tests
 
                 var fresh = new AppConfig();
                 Assert(fresh.IncomingFontSize == 18, "Default IncomingFontSize is 18");
+                Assert(fresh.SoundEnabled, "Default SoundEnabled true");
+                Assert(fresh.HideFromCapture, "Default HideFromCapture true");
                 Assert(fresh.FirebaseUrl == "", "Fresh config leaves FirebaseUrl empty for repo safety");
                 Assert(fresh.RoomCode == "", "Fresh config leaves RoomCode empty until setup");
                 Assert(!fresh.IsConfigured, "Fresh config is unconfigured");
@@ -119,6 +130,53 @@ namespace Bubbly.Tests
             }
 
             TestReactionColors();
+            SoundEffects.PlaySoftChime();
+        }
+
+        static void TestMessageHistoryOneHourRetention()
+        {
+            string histPath = Path.Combine(Path.GetTempPath(), "bubbly_hist_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                long nowMs = 2000000000000L;
+                var store = new MessageHistoryStore(histPath);
+                store.AddOrDeduplicate(new ChatHistoryItem
+                {
+                    Id = "old1",
+                    SenderRole = "B",
+                    Kind = "text",
+                    Text = "Expired msg",
+                    TimestampUtcMs = nowMs - (65L * 60000L)
+                }, nowMs);
+                store.AddOrDeduplicate(new ChatHistoryItem
+                {
+                    Id = "new1",
+                    SenderRole = "B",
+                    Kind = "text",
+                    Text = "Recent msg",
+                    TimestampUtcMs = nowMs - 12000L
+                }, nowMs);
+                bool dupAdded = store.AddOrDeduplicate(new ChatHistoryItem
+                {
+                    Id = "new1",
+                    SenderRole = "B",
+                    Kind = "text",
+                    Text = "Duplicate",
+                    TimestampUtcMs = nowMs - 5000L
+                }, nowMs);
+                Assert(!dupAdded, "Duplicate message ID ignored");
+
+                var recent = store.GetRecentItems(nowMs);
+                Assert(recent.Count == 1 && recent[0].Id == "new1", "Only messages within 1 hour retained");
+                Assert(RoomState.FormatElapsedSeconds(0) == "0s ago", "0s elapsed without just now");
+                Assert(RoomState.FormatElapsedSeconds(18500) == "18s ago", "Seconds exact formatting");
+                Assert(RoomState.FormatElapsedSeconds(135000) == "2m 15s ago", "Minutes+seconds exact formatting");
+            }
+            finally
+            {
+                if (File.Exists(histPath)) File.Delete(histPath);
+                if (File.Exists(histPath + ".tmp")) File.Delete(histPath + ".tmp");
+            }
         }
 
         static void TestReactionColors()
@@ -196,6 +254,11 @@ namespace Bubbly.Tests
             Assert(state.IsBuddyOnline("B", localNow), "Buddy B online within 45s");
             Assert(state.GetInboxFor("A") != null && state.GetInboxFor("A").Text == "Kya haal hai?", "Inbox text parsed");
             Assert(state.FormatBuddyStatusText("B", localNow).Contains("Buddy (User B)") && state.FormatBuddyStatusText("B", localNow).Contains("Online"), "Formatted status Buddy Online");
+
+            state.ApplySseData("put", "{\"path\":\"/presence/B/name\",\"data\":\"Ankit\"}");
+            Assert(state.ResolveBuddyName("B", "") == "Ankit", "Synced Buddy name resolved from Firebase");
+            Assert(state.FormatBuddyStatusText("B", "", localNow).Contains("Ankit"), "Status displays synced Buddy name");
+            Assert(state.ResolveBuddyName("B", "Bhai") == "Bhai", "Local BuddyName override takes priority");
 
             // Stale heartbeat (>45s old) -> Offline even if online flag true
             state.ApplySseData("patch", "{\"path\":\"/presence/B\",\"data\":{\"online\":true,\"ts\":" + (serverNow - 50000) + "}}");
@@ -361,10 +424,38 @@ namespace Bubbly.Tests
                     rExcl.Dispose();
                     Assert(rDiff > 30, "BitBlt detected LiveReactionsWindow when WDA_NONE and excluded it when WDA_EXCLUDEFROMCAPTURE (diffPixels=" + rDiff + ")");
 
-                    // Render ComposeWindow visual tree directly into preview_compose.png to verify warm beige palette
-                    compose.UpdateStatus(ConnectionPhase.Connected, true, false, "Buddy (User B)  \u25CF Online",
-                        new OverlayMessage { Id = "p1", Sender = "B", Kind = "text", Text = "Beige test message!", TimestampMs = 1 },
-                        DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+                    // Verify live capture privacy toggle (HideFromCapture OFF -> WDA_NONE, ON -> WDA_EXCLUDEFROMCAPTURE)
+                    NativeMethods.ApplyCaptureExclusion(bubble, false);
+                    uint toggledAff = 1;
+                    NativeMethods.GetWindowDisplayAffinity(new WindowInteropHelper(bubble).Handle, out toggledAff);
+                    Assert(toggledAff == NativeMethods.WDA_NONE, "Live toggle turns capture hiding OFF (WDA_NONE)");
+                    NativeMethods.ApplyCaptureExclusion(bubble, true);
+                    NativeMethods.GetWindowDisplayAffinity(new WindowInteropHelper(bubble).Handle, out toggledAff);
+                    Assert(toggledAff == NativeMethods.WDA_EXCLUDEFROMCAPTURE, "Live toggle restores capture hiding ON");
+
+                    // Render FloatingBannerWindow fog + text preview cleanly for visual inspection
+                    banner.UpdateLayout();
+                    var banRoot = (FrameworkElement)banner.Content;
+                    var bRtb = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                        Math.Max(10, (int)Math.Ceiling(banner.ActualWidth)),
+                        Math.Max(10, (int)Math.Ceiling(banner.ActualHeight)),
+                        96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                    bRtb.Render(banRoot);
+                    var bEnc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    bEnc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bRtb));
+                    using (var fs = File.Create(@"C:\Users\iampr\.gemini\antigravity\brain\9d0c0a7f-7110-4442-a47b-6ff81e28badb\scratch\preview_banner.png"))
+                    {
+                        bEnc.Save(fs);
+                    }
+
+                    // Render ComposeWindow visual tree with 1-hour history, custom name, and bottom-right seconds timestamp
+                    long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    compose.SetHistory(new List<ChatHistoryItem>
+                    {
+                        new ChatHistoryItem { Id = "h1", SenderRole = "A", Kind = "text", Text = "Kahan ho?", TimestampUtcMs = nowMs - 145000 },
+                        new ChatHistoryItem { Id = "h2", SenderRole = "B", Kind = "text", Text = "Office me hoon, call karu?", TimestampUtcMs = nowMs - 17000 }
+                    }, "A", "Ankit");
+                    compose.UpdateStatus(ConnectionPhase.Connected, true, false, "Ankit  \u25CF Online");
                     compose.ShowNearBubble(bubble.GetBubbleBoundsDip());
                     compose.UpdateLayout();
                     var cRoot = (FrameworkElement)compose.Content;

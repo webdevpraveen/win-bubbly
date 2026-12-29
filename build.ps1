@@ -23,6 +23,8 @@ $sources = @(
     (Join-Path $root "src\AssemblyInfo.cs"),
     (Join-Path $root "src\NativeMethods.cs"),
     (Join-Path $root "src\AppConfig.cs"),
+    (Join-Path $root "src\MessageHistory.cs"),
+    (Join-Path $root "src\SoundEffects.cs"),
     (Join-Path $root "src\FirebaseModels.cs"),
     (Join-Path $root "src\FirebaseClient.cs"),
     (Join-Path $root "src\TrayService.cs"),

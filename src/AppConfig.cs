@@ -13,8 +13,12 @@ namespace Bubbly
         public string FirebaseUrl { get; set; }
         public string RoomCode { get; set; }
         public string Role { get; set; } // "A" or "B"
+        public string MyName { get; set; }
+        public string BuddyName { get; set; }
         public bool SetupCompleted { get; set; }
         public bool AutoStart { get; set; }
+        public bool SoundEnabled { get; set; }
+        public bool HideFromCapture { get; set; }
         public int AutoFadeSeconds { get; set; }
         public int IncomingFontSize { get; set; }
         public double BubbleLeft { get; set; }
@@ -26,8 +30,12 @@ namespace Bubbly
             FirebaseUrl = "";
             RoomCode = "";
             Role = "A";
+            MyName = "";
+            BuddyName = "";
             SetupCompleted = false;
             AutoStart = true;
+            SoundEnabled = true;
+            HideFromCapture = true;
             AutoFadeSeconds = 9;
             IncomingFontSize = 18;
             BubbleLeft = double.NaN;
@@ -58,6 +66,19 @@ namespace Bubbly
                     "Bubbly");
                 return Path.Combine(dir, "config.json");
             }
+        }
+
+        public static string HistoryPathForConfig(string configPath)
+        {
+            if (string.IsNullOrWhiteSpace(configPath))
+                return Path.Combine(Path.GetDirectoryName(DefaultConfigPath), "history.json");
+
+            string dir = Path.GetDirectoryName(configPath);
+            string file = Path.GetFileNameWithoutExtension(configPath);
+            string suffix = "";
+            if (file.StartsWith("config.", StringComparison.OrdinalIgnoreCase))
+                suffix = file.Substring(6); // ".profile"
+            return Path.Combine(dir ?? "", "history" + suffix + ".json");
         }
 
         public static string ProfileConfigPath(string profile)
@@ -99,6 +120,12 @@ namespace Bubbly
                         if (cfg.IncomingFontSize < 12 || cfg.IncomingFontSize > 36)
                             cfg.IncomingFontSize = 18;
                         cfg.FirebaseUrl = NormalizeFirebaseUrl(cfg.FirebaseUrl);
+                        if (cfg.MyName == null) cfg.MyName = "";
+                        if (cfg.BuddyName == null) cfg.BuddyName = "";
+                        if (json.IndexOf("\"SoundEnabled\"", StringComparison.OrdinalIgnoreCase) < 0)
+                            cfg.SoundEnabled = true;
+                        if (json.IndexOf("\"HideFromCapture\"", StringComparison.OrdinalIgnoreCase) < 0)
+                            cfg.HideFromCapture = true;
                         if (json.IndexOf("\"SetupCompleted\"", StringComparison.OrdinalIgnoreCase) < 0 && cfg.IsConfigured)
                             cfg.SetupCompleted = true;
                         return cfg;

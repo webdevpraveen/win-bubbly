@@ -10,6 +10,12 @@ namespace Bubbly
         public bool Online { get; set; }
         public long TimestampMs { get; set; }
         public long TypingTimestampMs { get; set; }
+        public string Name { get; set; }
+
+        public PresenceInfo()
+        {
+            Name = "";
+        }
     }
 
     public sealed class OverlayMessage
@@ -122,9 +128,24 @@ namespace Bubbly
             return (serverNow - p.TypingTimestampMs) <= typingWindowMs;
         }
 
+        public string ResolveBuddyName(string buddyRole, string localBuddyOverride)
+        {
+            if (!string.IsNullOrWhiteSpace(localBuddyOverride))
+                return localBuddyOverride.Trim();
+            PresenceInfo p = GetPresence(buddyRole);
+            if (p != null && !string.IsNullOrWhiteSpace(p.Name))
+                return p.Name.Trim();
+            return "Buddy (User " + buddyRole + ")";
+        }
+
         public string FormatBuddyStatusText(string buddyRole, long localUtcNowMs)
         {
-            string label = "Buddy (User " + buddyRole + ")";
+            return FormatBuddyStatusText(buddyRole, "", localUtcNowMs);
+        }
+
+        public string FormatBuddyStatusText(string buddyRole, string localBuddyOverride, long localUtcNowMs)
+        {
+            string label = ResolveBuddyName(buddyRole, localBuddyOverride);
             PresenceInfo p = GetPresence(buddyRole);
             if (IsBuddyTyping(buddyRole, localUtcNowMs))
                 return label + "  \u25CF typing...";
@@ -139,15 +160,23 @@ namespace Bubbly
             return label + "  \u25CB Offline \u00B7 " + FormatRelativeTime(elapsedMs);
         }
 
-        public static string FormatRelativeTime(long elapsedMs)
+        public static string FormatElapsedSeconds(long elapsedMs)
         {
-            if (elapsedMs < 60000) return "just now";
-            long mins = elapsedMs / 60000;
-            if (mins < 60) return mins + "m ago";
+            long totalSec = Math.Max(0, elapsedMs / 1000);
+            if (totalSec < 60) return totalSec + "s ago";
+            long mins = totalSec / 60;
+            long remSec = totalSec % 60;
+            if (mins < 60) return mins + "m " + remSec + "s ago";
             long hrs = mins / 60;
-            if (hrs < 24) return hrs + "h ago";
+            long remMins = mins % 60;
+            if (hrs < 24) return hrs + "h " + remMins + "m ago";
             long days = hrs / 24;
             return days + "d ago";
+        }
+
+        public static string FormatRelativeTime(long elapsedMs)
+        {
+            return FormatElapsedSeconds(elapsedMs);
         }
 
         /// <summary>
@@ -221,6 +250,8 @@ namespace Bubbly
                         target.TimestampMs = ConvertToLong(data);
                     else if (parts[2] == "typingTs")
                         target.TypingTimestampMs = ConvertToLong(data);
+                    else if (parts[2] == "name")
+                        target.Name = data != null ? data.ToString().Trim() : "";
                 }
             }
             else if (top == "toA")
@@ -265,6 +296,7 @@ namespace Bubbly
                     current.Online = false;
                     current.TimestampMs = 0;
                     current.TypingTimestampMs = 0;
+                    current.Name = "";
                 }
                 return;
             }
@@ -277,6 +309,10 @@ namespace Bubbly
                 current.TypingTimestampMs = ConvertToLong(dict["typingTs"]);
             else if (!isPatch)
                 current.TypingTimestampMs = 0;
+            if (dict.ContainsKey("name"))
+                current.Name = dict["name"] != null ? dict["name"].ToString().Trim() : "";
+            else if (!isPatch)
+                current.Name = "";
         }
 
         private static OverlayMessage ParseMessage(object data)

@@ -13,6 +13,7 @@ namespace Bubbly
         private readonly Grid _root;
         private readonly TextBlock _reactionText;
         private readonly Grid _textContainer;
+        private readonly Border _fogLayer;
         private readonly TextBlock[] _outlineLayers;
         private readonly TextBlock _foregroundText;
         private readonly DispatcherTimer _autoHideTimer;
@@ -34,15 +35,15 @@ namespace Bubbly
             IsHitTestVisible = false;
 
             _scaleTransform = new ScaleTransform(1.0, 1.0);
+            // Extra outer margin ensures Gaussian fog blur fades smoothly without edge clipping.
             _root = new Grid
             {
                 Background = Brushes.Transparent,
-                Margin = new Thickness(12),
+                Margin = new Thickness(26, 20, 26, 20),
                 RenderTransformOrigin = new Point(0.5, 0.8),
                 RenderTransform = _scaleTransform
             };
 
-            // Emoji / Reaction view (no outline clones so Segoe UI Emoji renders cleanly in full color)
             _reactionText = new TextBlock
             {
                 FontFamily = new FontFamily("Segoe UI Emoji"),
@@ -59,38 +60,69 @@ namespace Bubbly
                 }
             };
 
-            // Backgroundless floating text view: 4-way crisp dark halo + white text + soft shadow
             _textContainer = new Grid
             {
-                MaxWidth = 340,
-                Visibility = Visibility.Collapsed,
+                MaxWidth = 360,
+                Visibility = Visibility.Collapsed
+            };
+
+            // Soft radial spray / fog halo behind text — completely feathered to transparent (no box edges).
+            var fogBrush = new RadialGradientBrush
+            {
+                Center = new Point(0.5, 0.5),
+                GradientOrigin = new Point(0.5, 0.5),
+                RadiusX = 0.56,
+                RadiusY = 0.56
+            };
+            fogBrush.GradientStops.Add(new GradientStop(Color.FromArgb(148, 12, 19, 36), 0.0));
+            fogBrush.GradientStops.Add(new GradientStop(Color.FromArgb(92, 22, 34, 62), 0.52));
+            fogBrush.GradientStops.Add(new GradientStop(Color.FromArgb(28, 38, 66, 110), 0.82));
+            fogBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 12, 19, 36), 1.0));
+
+            _fogLayer = new Border
+            {
+                Background = fogBrush,
+                CornerRadius = new CornerRadius(48),
+                Margin = new Thickness(-22, -10, -22, -10),
+                IsHitTestVisible = false,
+                Effect = new BlurEffect
+                {
+                    Radius = 22,
+                    KernelType = KernelType.Gaussian
+                }
+            };
+            _textContainer.Children.Add(_fogLayer);
+
+            var textStack = new Grid
+            {
                 Effect = new DropShadowEffect
                 {
-                    Color = Colors.Black,
-                    BlurRadius = 8,
-                    ShadowDepth = 1,
-                    Opacity = 0.92
+                    Color = Color.FromRgb(10, 16, 30),
+                    BlurRadius = 7,
+                    ShadowDepth = 0.5,
+                    Opacity = 0.90
                 }
             };
 
             var offsets = new[]
             {
-                new Thickness(-1.4, 0, 1.4, 0),
-                new Thickness(1.4, 0, -1.4, 0),
-                new Thickness(0, -1.4, 0, 1.4),
-                new Thickness(0, 1.4, 0, -1.4)
+                new Thickness(-1.2, 0, 1.2, 0),
+                new Thickness(1.2, 0, -1.2, 0),
+                new Thickness(0, -1.2, 0, 1.2),
+                new Thickness(0, 1.2, 0, -1.2)
             };
 
             _outlineLayers = new TextBlock[offsets.Length];
             for (int i = 0; i < offsets.Length; i++)
             {
-                _outlineLayers[i] = CreateBannerTextBlock(new SolidColorBrush(Color.FromArgb(225, 10, 14, 24)));
+                _outlineLayers[i] = CreateBannerTextBlock(new SolidColorBrush(Color.FromArgb(215, 10, 14, 26)));
                 _outlineLayers[i].Margin = offsets[i];
-                _textContainer.Children.Add(_outlineLayers[i]);
+                textStack.Children.Add(_outlineLayers[i]);
             }
 
             _foregroundText = CreateBannerTextBlock(Brushes.White);
-            _textContainer.Children.Add(_foregroundText);
+            textStack.Children.Add(_foregroundText);
+            _textContainer.Children.Add(textStack);
 
             _root.Children.Add(_reactionText);
             _root.Children.Add(_textContainer);
@@ -164,7 +196,6 @@ namespace Bubbly
                 _reactionText.Visibility = Visibility.Collapsed;
             }
 
-            // Reset opacity animation before showing.
             BeginAnimation(OpacityProperty, null);
             Opacity = 0;
             _isShowingMessage = true;
@@ -175,7 +206,6 @@ namespace Bubbly
             NativeMethods.ApplyCaptureExclusion(this);
             NativeMethods.AssertTopMostNoActivate(this);
 
-            // Fade in + subtle pop animation.
             var fadeIn = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
             {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
@@ -215,7 +245,7 @@ namespace Bubbly
             double h = ActualHeight > 0 ? ActualHeight : DesiredSize.Height;
             if (w <= 0 || h <= 0)
             {
-                _root.Measure(new Size(400, 400));
+                _root.Measure(new Size(440, 440));
                 w = _root.DesiredSize.Width;
                 h = _root.DesiredSize.Height;
             }
@@ -224,14 +254,13 @@ namespace Bubbly
             Rect work = NativeMethods.GetWorkAreaDipForWindow(this, bubbleCenterX, bubbleBoundsDip.Top);
 
             double left = bubbleCenterX - (w / 2.0);
-            left = Math.Max(work.Left + 6, Math.Min(left, work.Right - w - 6));
+            left = Math.Max(work.Left + 4, Math.Min(left, work.Right - w - 4));
 
-            // Prefer right above the visible circle inside the bubble window (bubble has 10px padding).
-            double top = bubbleBoundsDip.Top - h + 10;
-            if (top < work.Top + 4)
+            // Account for outer 20px fog margin so text sits cleanly above the monkey.
+            double top = bubbleBoundsDip.Top - h + 22;
+            if (top < work.Top + 2)
             {
-                // Flip below bubble when near top screen edge.
-                top = bubbleBoundsDip.Bottom - 8;
+                top = bubbleBoundsDip.Bottom - 20;
             }
 
             Left = left;

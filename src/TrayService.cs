@@ -18,9 +18,11 @@ namespace Bubbly
         private readonly IntPtr _rawIconHandle;
         private readonly ToolStripMenuItem _statusItem;
         private readonly ToolStripMenuItem _toggleVisibilityItem;
+        private readonly ToolStripMenuItem _captureItem;
 
         public event Action OpenComposeRequested;
         public event Action ToggleVisibilityRequested;
+        public event Action<bool> CapturePrivacyToggled;
         public event Action ResetPositionRequested;
         public event Action SettingsRequested;
         public event Action ExitRequested;
@@ -31,6 +33,17 @@ namespace Bubbly
             _statusItem = new ToolStripMenuItem("Bubbly · Starting...") { Enabled = false };
             _toggleVisibilityItem = new ToolStripMenuItem("Show / Hide Bubble (Ctrl+Alt+B)");
             _toggleVisibilityItem.Click += (s, e) => { var h = ToggleVisibilityRequested; if (h != null) h(); };
+
+            _captureItem = new ToolStripMenuItem("Hide from Screen Share & Capture")
+            {
+                CheckOnClick = true,
+                Checked = NativeMethods.GlobalHideFromCapture
+            };
+            _captureItem.Click += (s, e) =>
+            {
+                var h = CapturePrivacyToggled;
+                if (h != null) h(_captureItem.Checked);
+            };
 
             var openItem = new ToolStripMenuItem("Open Chat / React");
             openItem.Font = new Font(openItem.Font, FontStyle.Bold);
@@ -50,6 +63,7 @@ namespace Bubbly
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(openItem);
             menu.Items.Add(_toggleVisibilityItem);
+            menu.Items.Add(_captureItem);
             menu.Items.Add(resetItem);
             menu.Items.Add(settingsItem);
             menu.Items.Add(new ToolStripSeparator());
@@ -70,6 +84,11 @@ namespace Bubbly
                     if (h != null) h();
                 }
             };
+        }
+
+        public void SetCapturePrivacyChecked(bool hidden)
+        {
+            _captureItem.Checked = hidden;
         }
 
         public void UpdateStatus(string statusText, bool bubbleVisible)

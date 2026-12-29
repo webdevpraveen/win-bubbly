@@ -24,6 +24,7 @@ namespace Bubbly
         private readonly Ellipse _statusDot;
         private readonly DispatcherTimer _topmostTimer;
         private readonly MenuItem _buddyMenuHeader;
+        private readonly MenuItem _captureMenu;
 
         private bool _mouseDown;
         private bool _dragged;
@@ -36,6 +37,7 @@ namespace Bubbly
         public event Action<double, double> BubbleDragFinished;
         public event Action HotkeyTogglePressed;
         public event Action SettingsRequested;
+        public event Action<bool> CapturePrivacyToggled;
         public event Action HideRequested;
         public event Action ResetPositionRequested;
         public event Action ExitRequested;
@@ -132,6 +134,17 @@ namespace Bubbly
             Content = root;
 
             _buddyMenuHeader = new MenuItem { Header = "Buddy: Connecting...", IsEnabled = false };
+            _captureMenu = new MenuItem
+            {
+                Header = "Hide from Screen Share & Capture",
+                IsCheckable = true,
+                IsChecked = NativeMethods.GlobalHideFromCapture
+            };
+            _captureMenu.Click += (s, e) =>
+            {
+                var h = CapturePrivacyToggled;
+                if (h != null) h(_captureMenu.IsChecked);
+            };
             var settingsMenu = new MenuItem { Header = "Settings..." };
             settingsMenu.Click += (s, e) => { var h = SettingsRequested; if (h != null) h(); };
             var hideMenu = new MenuItem { Header = "Hide Bubble (Ctrl+Alt+B)" };
@@ -144,6 +157,7 @@ namespace Bubbly
             var ctxMenu = new ContextMenu();
             ctxMenu.Items.Add(_buddyMenuHeader);
             ctxMenu.Items.Add(new Separator());
+            ctxMenu.Items.Add(_captureMenu);
             ctxMenu.Items.Add(settingsMenu);
             ctxMenu.Items.Add(hideMenu);
             ctxMenu.Items.Add(resetMenu);
@@ -309,6 +323,11 @@ namespace Bubbly
             Rect work = NativeMethods.GetWorkAreaDipForWindow(this, Left + WindowExtent / 2, Top + WindowExtent / 2);
             Left = Math.Max(work.Left - 8, Math.Min(Left, work.Right - WindowExtent + 8));
             Top = Math.Max(work.Top - 8, Math.Min(Top, work.Bottom - WindowExtent + 8));
+        }
+
+        public void SetCapturePrivacyChecked(bool hidden)
+        {
+            _captureMenu.IsChecked = hidden;
         }
 
         public void UpdateIndicator(ConnectionPhase phase, bool buddyOnline, string statusText)

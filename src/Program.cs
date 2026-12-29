@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Threading;
@@ -16,6 +15,7 @@ namespace Bubbly
         private static string _profileKey = "default";
         private static bool _launchedAtStartup;
         private static AppConfig _config;
+        private static MessageHistoryStore _history;
         private static FirebaseSyncService _sync;
         private static BubbleWindow _bubble;
         private static FloatingBannerWindow _banner;
@@ -23,8 +23,6 @@ namespace Bubbly
         private static ComposeWindow _compose;
         private static TrayService _tray;
         private static SettingsWindow _openSettings;
-        private static OverlayMessage _lastReceived;
-        private static long _lastReceivedUtcMs;
 
         [STAThread]
         public static int Main(string[] args)
@@ -131,9 +129,11 @@ namespace Bubbly
             };
 
             _config = AppConfig.Load(_configPath);
+            NativeMethods.GlobalHideFromCapture = _config.HideFromCapture;
+            _history = new MessageHistoryStore(AppConfig.HistoryPathForConfig(_configPath));
+
             if (_config.SetupCompleted && _config.IsConfigured && _profileKey == "default")
             {
-                // Keep Windows Startup path aligned if user moved the portable .exe.
                 AppConfig.SyncStartupRegistration(_config.AutoStart, GetCurrentExePath());
             }
 
@@ -154,6 +154,21 @@ namespace Bubbly
             {
                 var unused = _sync.SetTypingAsync(isTyping);
             };
+            _compose.LocalMessageSent += (id, kind, value) =>
+            {
+                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                _history.AddOrDeduplicate(new ChatHistoryItem
+                {
+                    Id = id,
+                    SenderRole = _config.Role,
+                    Kind = kind,
+                    Text = kind == "text" ? value : "",
+                    Reaction = kind == "reaction" ? value : "",
+                    BurstCount = 1,
+                    TimestampUtcMs = nowMs
+                }, nowMs);
+                RefreshHistoryView();
+            };
             _compose.SettingsRequested += OpenSettings;
 
             _bubble.BubbleClicked += OnBubbleClicked;
@@ -170,6 +185,7 @@ namespace Bubbly
                 _config.Save(_configPath);
             };
             _bubble.HotkeyTogglePressed += ToggleBubbleVisibility;
+            _bubble.CapturePrivacyToggled += hidden => ApplyCapturePrivacy(hidden, saveConfig: true);
             _bubble.SettingsRequested += OpenSettings;
             _bubble.HideRequested += HideOverlay;
             _bubble.ResetPositionRequested += () => _bubble.ResetToCorner();
@@ -181,6 +197,7 @@ namespace Bubbly
                 _compose.ShowNearBubble(_bubble.GetBubbleBoundsDip());
             };
             _tray.ToggleVisibilityRequested += ToggleBubbleVisibility;
+            _tray.CapturePrivacyToggled += hidden => ApplyCapturePrivacy(hidden, saveConfig: true);
             _tray.ResetPositionRequested += () =>
             {
                 EnsureBubbleVisible();
@@ -192,11 +209,10 @@ namespace Bubbly
             _sync.StateChanged += () => app.Dispatcher.BeginInvoke(new Action(RefreshStatusUi));
             _sync.MessageReceived += msg => app.Dispatcher.BeginInvoke(new Action(() => OnIncomingMessage(msg)));
 
-            var statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            var statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             statusTimer.Tick += (s, e) => RefreshStatusUi();
             statusTimer.Start();
 
-            // Listen for second-instance wake signal.
             RegisteredWaitHandle waitReg = ThreadPool.RegisterWaitForSingleObject(
                 wakeEvent,
                 (state, timedOut) => app.Dispatcher.BeginInvoke(new Action(() =>
@@ -237,6 +253,9 @@ namespace Bubbly
             };
 
             _bubble.Show();
+            ApplyCapturePrivacy(_config.HideFromCapture, saveConfig: false);
+            RefreshHistoryView();
+
             if (_config.SetupCompleted && _config.IsConfigured)
                 _sync.Start(_config);
             else
@@ -249,6 +268,27 @@ namespace Bubbly
             }
 
             return app.Run();
+        }
+
+        private static void ApplyCapturePrivacy(bool hideFromCapture, bool saveConfig)
+        {
+            NativeMethods.GlobalHideFromCapture = hideFromCapture;
+            if (_config != null)
+            {
+                _config.HideFromCapture = hideFromCapture;
+                if (saveConfig)
+                {
+                    try { _config.Save(_configPath); } catch { }
+                }
+            }
+
+            NativeMethods.ApplyCaptureExclusion(_bubble, hideFromCapture);
+            NativeMethods.ApplyCaptureExclusion(_banner, hideFromCapture);
+            NativeMethods.ApplyCaptureExclusion(_reactions, hideFromCapture);
+            NativeMethods.ApplyCaptureExclusion(_compose, hideFromCapture);
+
+            if (_bubble != null) _bubble.SetCapturePrivacyChecked(hideFromCapture);
+            if (_tray != null) _tray.SetCapturePrivacyChecked(hideFromCapture);
         }
 
         private static void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
@@ -281,6 +321,7 @@ namespace Bubbly
                 return;
             }
 
+            RefreshHistoryView();
             _compose.ShowNearBubble(_bubble.GetBubbleBoundsDip());
         }
 
@@ -288,10 +329,25 @@ namespace Bubbly
         {
             if (msg == null) return;
 
-            _lastReceived = msg;
-            _lastReceivedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             _config.LastDeliveredMsgId = msg.Id;
             try { _config.Save(_configPath); } catch { }
+
+            if (string.Equals(msg.Kind, "text", StringComparison.OrdinalIgnoreCase))
+            {
+                _history.AddOrDeduplicate(new ChatHistoryItem
+                {
+                    Id = msg.Id,
+                    SenderRole = msg.Sender,
+                    Kind = "text",
+                    Text = msg.Text,
+                    TimestampUtcMs = nowMs
+                }, nowMs);
+                RefreshHistoryView();
+            }
+
+            if (_config.SoundEnabled)
+                SoundEffects.PlaySoftChime();
 
             if (_bubble.IsVisible)
             {
@@ -310,6 +366,16 @@ namespace Bubbly
             }
 
             RefreshStatusUi();
+        }
+
+        private static void RefreshHistoryView()
+        {
+            if (_history == null || _compose == null || _config == null) return;
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            string buddyName = _sync != null
+                ? _sync.State.ResolveBuddyName(_config.BuddyRole, _config.BuddyName)
+                : "Buddy";
+            _compose.SetHistory(_history.GetRecentItems(nowMs), _config.Role, buddyName);
         }
 
         private static void RefreshStatusUi()
@@ -332,7 +398,7 @@ namespace Bubbly
             }
             else if (phase == ConnectionPhase.Connecting)
             {
-                statusText = "Connecting to Buddy...";
+                statusText = "Connecting to " + _sync.State.ResolveBuddyName(_config.BuddyRole, _config.BuddyName) + "...";
             }
             else if (phase == ConnectionPhase.Reconnecting)
             {
@@ -342,12 +408,13 @@ namespace Bubbly
             {
                 buddyOnline = _sync.State.IsBuddyOnline(_config.BuddyRole, nowMs);
                 buddyTyping = _sync.State.IsBuddyTyping(_config.BuddyRole, nowMs);
-                statusText = _sync.State.FormatBuddyStatusText(_config.BuddyRole, nowMs);
+                statusText = _sync.State.FormatBuddyStatusText(_config.BuddyRole, _config.BuddyName, nowMs);
             }
 
             _bubble.UpdateIndicator(phase, buddyOnline, statusText);
-            _compose.UpdateStatus(phase, buddyOnline, buddyTyping, statusText, _lastReceived, _lastReceivedUtcMs);
-            _tray.UpdateStatus("You: User " + _config.Role + " | " + statusText, _bubble.IsVisible);
+            _compose.UpdateStatus(phase, buddyOnline, buddyTyping, statusText);
+            string meLabel = string.IsNullOrWhiteSpace(_config.MyName) ? ("User " + _config.Role) : _config.MyName;
+            _tray.UpdateStatus("You: " + meLabel + " | " + statusText, _bubble.IsVisible);
         }
 
         private static void ToggleBubbleVisibility()
@@ -396,6 +463,8 @@ namespace Bubbly
                 _config.Save(_configPath);
                 if (_profileKey == "default")
                     AppConfig.SyncStartupRegistration(_config.AutoStart, GetCurrentExePath());
+                ApplyCapturePrivacy(_config.HideFromCapture, saveConfig: false);
+                RefreshHistoryView();
                 _sync.Start(_config);
                 RefreshStatusUi();
             };

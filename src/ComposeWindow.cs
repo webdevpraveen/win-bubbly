@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -16,30 +17,30 @@ namespace Bubbly
 
         // Warm Light & Dark Beige Palette (90% opacity on card)
         private static readonly Color CardBgColor = Color.FromArgb(230, 250, 243, 232);       // 90% opaque warm cream beige
-        private static readonly Color CardBorderColor = Color.FromRgb(201, 178, 150);         // #C9B296 (warm dark beige border)
-        private static readonly Color PrimaryTextColor = Color.FromRgb(58, 44, 33);           // #3A2C21 (deep espresso brown)
-        private static readonly Color MutedTextColor = Color.FromRgb(126, 105, 86);           // #7E6956 (warm taupe)
-        private static readonly Color StripBgColor = Color.FromRgb(239, 226, 207);            // #EFE2CF (soft sand beige)
-        private static readonly Color InputBgColor = Color.FromRgb(255, 253, 249);            // #FFFDF9 (warm ivory)
+        private static readonly Color CardBorderColor = Color.FromRgb(201, 178, 150);         // #C9B296
+        private static readonly Color PrimaryTextColor = Color.FromRgb(58, 44, 33);           // #3A2C21
+        private static readonly Color MutedTextColor = Color.FromRgb(126, 105, 86);           // #7E6956
+        private static readonly Color StripBgColor = Color.FromRgb(239, 226, 207);            // #EFE2CF
+        private static readonly Color InputBgColor = Color.FromRgb(255, 253, 249);            // #FFFDF9
         private static readonly Color InputBorderColor = Color.FromRgb(206, 184, 157);        // #CEB89D
-        private static readonly Color AccentBgColor = Color.FromRgb(122, 86, 56);             // #7A5638 (warm dark caramel-beige)
+        private static readonly Color AccentBgColor = Color.FromRgb(122, 86, 56);             // #7A5638
         private static readonly Color AccentHoverColor = Color.FromRgb(99, 68, 43);           // #63442B
-        private static readonly Color ReactionBgColor = Color.FromRgb(242, 229, 211);         // #F2E5D3 (light beige button)
-        private static readonly Color ReactionHoverColor = Color.FromRgb(229, 210, 185);      // #E5D2B9 (medium beige hover)
+        private static readonly Color ReactionBgColor = Color.FromRgb(242, 229, 211);         // #F2E5D3
+        private static readonly Color ReactionHoverColor = Color.FromRgb(229, 210, 185);      // #E5D2B9
+        private static readonly Color TimestampBlueGrey = Color.FromRgb(59, 85, 110);         // #3B556E (dark slate blue)
 
         private readonly Ellipse _statusDot;
         private readonly TextBlock _statusLabel;
-        private readonly Border _lastMsgBox;
-        private readonly StackPanel _lastMsgRow;
-        private readonly ContentPresenter _lastReactionIconHost;
-        private readonly TextBlock _lastMsgText;
+        private readonly Border _historyBox;
+        private readonly ScrollViewer _historyScroll;
+        private readonly StackPanel _historyStack;
         private readonly TextBox _inputBox;
         private readonly TextBlock _placeholder;
         private readonly Button _sendBtn;
         private readonly Button[] _reactionBtns;
         private readonly TextBlock _feedbackText;
-
         private readonly DispatcherTimer _typingIdleTimer;
+        private readonly List<Tuple<TextBlock, long>> _timestampLabels = new List<Tuple<TextBlock, long>>();
 
         private bool _sending;
         private bool _suppressDeactivate;
@@ -47,11 +48,14 @@ namespace Bubbly
         private string _lastBurstEmoji = "";
         private int _lastBurstCount;
         private DateTime _lastBurstUtc = DateTime.MinValue;
+        private string _currentBuddyDisplay = "Buddy";
+        private string _currentMyRole = "A";
 
-        public Func<string, Task<bool>> SendTextHandler { get; set; }
+        public Func<string, Task<string>> SendTextHandler { get; set; }
         public Func<string, bool> SendReactionHandler { get; set; }
         public Func<bool> IsBuddyOnlineProvider { get; set; }
         public Action<bool> TypingStateChanged { get; set; }
+        public event Action<string, string, string> LocalMessageSent; // id, kind, textOrEmoji
         public event Action SettingsRequested;
 
         public bool WasJustDeactivated
@@ -143,38 +147,27 @@ namespace Bubbly
             header.Children.Add(statusPanel);
             stack.Children.Add(header);
 
-            // Last received preview strip
-            _lastMsgBox = new Border
+            // Compact 1-hour message history scroll area
+            _historyBox = new Border
             {
                 Background = new SolidColorBrush(StripBgColor),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(219, 200, 174)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(10, 6, 10, 6),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(6, 6, 4, 4),
                 Margin = new Thickness(0, 0, 0, 10),
                 Visibility = Visibility.Collapsed
             };
-            _lastMsgRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            _lastReactionIconHost = new ContentPresenter
+            _historyStack = new StackPanel();
+            _historyScroll = new ScrollViewer
             {
-                Margin = new Thickness(0, 0, 6, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Visibility = Visibility.Collapsed
+                MaxHeight = 136,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = _historyStack
             };
-            _lastMsgText = new TextBlock
-            {
-                Foreground = new SolidColorBrush(Color.FromRgb(78, 60, 44)),
-                FontFamily = new FontFamily("Segoe UI, Segoe UI Emoji"),
-                FontSize = 12,
-                TextWrapping = TextWrapping.Wrap,
-                MaxWidth = 248,
-                MaxHeight = 52,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _lastMsgRow.Children.Add(_lastReactionIconHost);
-            _lastMsgRow.Children.Add(_lastMsgText);
-            _lastMsgBox.Child = _lastMsgRow;
-            stack.Children.Add(_lastMsgBox);
+            _historyBox.Child = _historyScroll;
+            stack.Children.Add(_historyBox);
 
             // Input row
             var inputGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
@@ -275,7 +268,7 @@ namespace Bubbly
 
             stack.Children.Add(inputGrid);
 
-            // 3 Full-Color Reaction buttons: Yellow Thumbs Up, Yellow Thumbs Down, Red Heart
+            // 3 Full-Color Reaction buttons
             var reactionGrid = new Grid();
             for (int i = 0; i < 3; i++)
                 reactionGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -361,8 +354,10 @@ namespace Bubbly
             _feedbackText.Visibility = Visibility.Collapsed;
             _lastBurstCount = 0;
             _lastBurstEmoji = "";
+            RefreshTimestamps(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             Show();
             UpdateLayout();
+            _historyScroll.ScrollToEnd();
             PositionNearBubble(bubbleBoundsDip);
             NativeMethods.ApplyCaptureExclusion(this);
             Activate();
@@ -375,7 +370,7 @@ namespace Bubbly
             if (!IsVisible) return;
 
             double w = ActualWidth > 0 ? ActualWidth : CardWidth + 20;
-            double h = ActualHeight > 0 ? ActualHeight : 195;
+            double h = ActualHeight > 0 ? ActualHeight : 220;
             double cx = bubbleBoundsDip.Left + bubbleBoundsDip.Width / 2.0;
             Rect work = NativeMethods.GetWorkAreaDipForWindow(this, cx, bubbleBoundsDip.Top);
 
@@ -392,7 +387,115 @@ namespace Bubbly
             Top = top;
         }
 
-        public void UpdateStatus(ConnectionPhase phase, bool buddyOnline, bool buddyTyping, string statusText, OverlayMessage lastReceived, long lastReceivedUtcMs)
+        public void SetHistory(List<ChatHistoryItem> items, string myRole, string buddyDisplayName)
+        {
+            _currentMyRole = myRole ?? "A";
+            _currentBuddyDisplay = string.IsNullOrWhiteSpace(buddyDisplayName) ? "Buddy" : buddyDisplayName;
+
+            _historyStack.Children.Clear();
+            _timestampLabels.Clear();
+
+            if (items == null || items.Count == 0)
+            {
+                _historyBox.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            for (int i = 0; i < items.Count; i++)
+            {
+                _historyStack.Children.Add(BuildHistoryRow(items[i], nowMs));
+            }
+            _historyBox.Visibility = Visibility.Visible;
+            if (IsVisible)
+            {
+                UpdateLayout();
+                _historyScroll.ScrollToEnd();
+            }
+        }
+
+        private Border BuildHistoryRow(ChatHistoryItem item, long nowMs)
+        {
+            bool isMe = string.Equals(item.SenderRole, _currentMyRole, StringComparison.OrdinalIgnoreCase);
+            string senderLabel = isMe ? "You" : _currentBuddyDisplay;
+
+            var rowBg = isMe
+                ? Color.FromRgb(229, 212, 190)   // slightly warmer dark beige for your own sent messages
+                : Color.FromRgb(248, 240, 229);  // lighter cream beige for incoming buddy messages
+
+            var card = new Border
+            {
+                Background = new SolidColorBrush(rowBg),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(8, 5, 8, 4),
+                Margin = new Thickness(0, 0, 2, 5)
+            };
+
+            var col = new StackPanel();
+            if (string.Equals(item.Kind, "reaction", StringComparison.OrdinalIgnoreCase))
+            {
+                var line = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                line.Children.Add(new TextBlock
+                {
+                    Text = senderLabel + ": ",
+                    FontWeight = FontWeights.SemiBold,
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(PrimaryTextColor),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                line.Children.Add(ReactionVisuals.CreateReactionElement(item.Reaction, 16, withDropShadow: false));
+                if (item.BurstCount > 1)
+                {
+                    line.Children.Add(new TextBlock
+                    {
+                        Text = " \u00D7" + item.BurstCount,
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(PrimaryTextColor),
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+                col.Children.Add(line);
+            }
+            else
+            {
+                var tb = new TextBlock
+                {
+                    FontFamily = new FontFamily("Segoe UI, Segoe UI Emoji"),
+                    FontSize = 12,
+                    Foreground = new SolidColorBrush(Color.FromRgb(45, 34, 25)),
+                    TextWrapping = TextWrapping.Wrap
+                };
+                tb.Inlines.Add(new System.Windows.Documents.Run(senderLabel + ": ") { FontWeight = FontWeights.SemiBold });
+                tb.Inlines.Add(new System.Windows.Documents.Run(item.Text ?? ""));
+                col.Children.Add(tb);
+            }
+
+            // Small bottom-right timestamp without brackets, showing exact seconds
+            var tsLabel = new TextBlock
+            {
+                Text = RoomState.FormatElapsedSeconds(Math.Max(0, nowMs - item.TimestampUtcMs)),
+                FontSize = 9.5,
+                Foreground = new SolidColorBrush(TimestampBlueGrey),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            _timestampLabels.Add(Tuple.Create(tsLabel, item.TimestampUtcMs));
+            col.Children.Add(tsLabel);
+
+            card.Child = col;
+            return card;
+        }
+
+        private void RefreshTimestamps(long nowMs)
+        {
+            for (int i = 0; i < _timestampLabels.Count; i++)
+            {
+                _timestampLabels[i].Item1.Text = RoomState.FormatElapsedSeconds(Math.Max(0, nowMs - _timestampLabels[i].Item2));
+            }
+        }
+
+        public void UpdateStatus(ConnectionPhase phase, bool buddyOnline, bool buddyTyping, string statusText)
         {
             Color dotColor;
             if (phase == ConnectionPhase.Unconfigured || phase == ConnectionPhase.AuthError)
@@ -406,35 +509,8 @@ namespace Bubbly
             _statusLabel.Text = statusText ?? "Bubbly";
             _statusLabel.Foreground = new SolidColorBrush(buddyTyping ? Color.FromRgb(161, 98, 7) : PrimaryTextColor);
 
-            if (lastReceived != null && !string.IsNullOrWhiteSpace(lastReceived.DisplaySummary))
-            {
-                string age = "";
-                if (lastReceivedUtcMs > 0)
-                {
-                    long elapsed = Math.Max(0, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - lastReceivedUtcMs);
-                    age = " (" + RoomState.FormatRelativeTime(elapsed) + ")";
-                }
-
-                if (string.Equals(lastReceived.Kind, "reaction", StringComparison.OrdinalIgnoreCase))
-                {
-                    _lastReactionIconHost.Content = ReactionVisuals.CreateReactionElement(lastReceived.Reaction, 16, withDropShadow: false);
-                    _lastReactionIconHost.Visibility = Visibility.Visible;
-                    int count = lastReceived.BurstCount;
-                    _lastMsgText.Text = "Buddy" + (count > 1 ? " \u00D7" + count : "") + age;
-                }
-                else
-                {
-                    _lastReactionIconHost.Visibility = Visibility.Collapsed;
-                    _lastReactionIconHost.Content = null;
-                    _lastMsgText.Text = "Buddy: " + lastReceived.DisplaySummary + age;
-                }
-                _lastMsgBox.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                _lastReactionIconHost.Visibility = Visibility.Collapsed;
-                _lastMsgBox.Visibility = Visibility.Collapsed;
-            }
+            if (IsVisible)
+                RefreshTimestamps(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         }
 
         private async Task SendInputAsync()
@@ -447,17 +523,21 @@ namespace Bubbly
             if (handler == null) return;
 
             SetSendingState(true);
-            bool ok = await handler(text);
+            string sentMsgId = await handler(text);
             SetSendingState(false);
 
-            if (ok)
+            if (!string.IsNullOrEmpty(sentMsgId))
             {
                 _typingIdleTimer.Stop();
                 NotifyTyping(false);
                 _inputBox.Clear();
+
+                var sentEvt = LocalMessageSent;
+                if (sentEvt != null) sentEvt(sentMsgId, "text", text);
+
                 bool buddyOnline = IsBuddyOnlineProvider != null && IsBuddyOnlineProvider();
                 ShowFeedback(
-                    buddyOnline ? "Sent \u2713" : "Sent (Buddy offline \u2014 will show when online)",
+                    buddyOnline ? "Sent \u2713" : "Sent (" + _currentBuddyDisplay + " offline \u2014 will deliver when online)",
                     Color.FromRgb(21, 128, 61));
             }
             else
@@ -494,7 +574,7 @@ namespace Bubbly
                 ShowFeedback(
                     buddyOnline
                         ? "Sent " + label + countTag + " \u2713"
-                        : "Sent " + label + countTag + " (Buddy offline)",
+                        : "Sent " + label + countTag + " (" + _currentBuddyDisplay + " offline)",
                     Color.FromRgb(21, 128, 61));
             }
             else

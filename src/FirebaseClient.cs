@@ -379,6 +379,7 @@ namespace Bubbly
                 var payload = new Dictionary<string, object>
                 {
                     { "online", true },
+                    { "name", (cfg.MyName ?? "").Trim() },
                     { "ts", new Dictionary<string, object> { { ".sv", "timestamp" } } },
                     { "typingTs", isTyping ? (object)new Dictionary<string, object> { { ".sv", "timestamp" } } : 0 }
                 };
@@ -395,24 +396,26 @@ namespace Bubbly
             }
         }
 
-        public async Task<bool> SendTextAsync(string text)
+        public async Task<string> SendTextAsync(string text)
         {
             AppConfig cfg = _config;
-            if (cfg == null || !cfg.IsConfigured) return false;
+            if (cfg == null || !cfg.IsConfigured) return null;
             string cleaned = (text ?? "").Trim();
-            if (cleaned.Length == 0) return false;
+            if (cleaned.Length == 0) return null;
             if (cleaned.Length > 500) cleaned = cleaned.Substring(0, 500);
 
             var unused = SetTypingAsync(false);
+            string msgId = Guid.NewGuid().ToString("N");
             var payload = new Dictionary<string, object>
             {
-                { "id", Guid.NewGuid().ToString("N") },
+                { "id", msgId },
                 { "sender", cfg.Role },
                 { "kind", "text" },
                 { "text", cleaned },
                 { "ts", new Dictionary<string, object> { { ".sv", "timestamp" } } }
             };
-            return await PutInboxAsync(cfg, payload).ConfigureAwait(false);
+            bool ok = await PutInboxAsync(cfg, payload).ConfigureAwait(false);
+            return ok ? msgId : null;
         }
 
         public bool EnqueueReaction(string emoji)
@@ -537,6 +540,7 @@ namespace Bubbly
             var payload = new Dictionary<string, object>
             {
                 { "online", online },
+                { "name", (cfg.MyName ?? "").Trim() },
                 { "ts", new Dictionary<string, object> { { ".sv", "timestamp" } } }
             };
             if (!online)
@@ -564,6 +568,7 @@ namespace Bubbly
                 var payload = new Dictionary<string, object>
                 {
                     { "online", online },
+                    { "name", (cfg.MyName ?? "").Trim() },
                     { "typingTs", 0 },
                     { "ts", new Dictionary<string, object> { { ".sv", "timestamp" } } }
                 };
